@@ -1,0 +1,1357 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Memories Camera</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <style>
+        body {
+            -webkit-tap-highlight-color: transparent;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            height: 100dvh;
+        }
+        .filter-active {
+            filter: sepia(0.35) contrast(1.15) saturate(1.3) hue-rotate(-5deg) brightness(0.95);
+        }
+        .nav-active {
+            color: #ec4899;
+        }
+        .crop-resizer {
+            border: 3px dashed #ec4899;
+            position: absolute;
+            box-sizing: border-box;
+            cursor: move;
+        }
+        .crop-handle {
+            width: 28px;
+            height: 28px;
+            background: #fff;
+            border: 4px solid #ec4899;
+            position: absolute;
+            border-radius: 50%;
+            z-index: 30;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.4);
+        }
+
+        /* 📸 デジカメ（Classic M）風 UI 用のカスタムスタイル */
+        .camera-metal {
+            background: linear-gradient(to bottom, #f5f5f5 0%, #d4d4d4 40%, #a3a3a3 100%);
+            border-bottom: 2px solid #333;
+            box-shadow: inset 0 1px 1px rgba(255,255,255,0.9), 0 3px 5px rgba(0,0,0,0.5);
+        }
+        .camera-leather {
+            background-color: #1a1a1a;
+            background-image: 
+                radial-gradient(#2a2a2a 1px, transparent 1px),
+                radial-gradient(#2a2a2a 1px, transparent 1px);
+            background-size: 6px 6px;
+            background-position: 0 0, 3px 3px;
+        }
+        .camera-screen {
+            box-shadow: inset 0 0 15px rgba(0,0,0,0.9), 0 0 0 2px #222, 0 0 0 6px #777, 0 5px 15px rgba(0,0,0,0.8);
+            border-radius: 4px;
+        }
+        .silver-btn {
+            background: radial-gradient(circle at top left, #ffffff, #d4d4d4, #888888);
+            border: 1px solid #555;
+            box-shadow: inset 0 2px 3px rgba(255,255,255,0.9), inset 0 -2px 3px rgba(0,0,0,0.3), 0 4px 6px rgba(0,0,0,0.6);
+        }
+        .silver-btn:active {
+            box-shadow: inset 0 2px 6px rgba(0,0,0,0.6), 0 1px 2px rgba(0,0,0,0.5);
+        }
+
+        /* 📱 横画面（Landscape）時の全画面最適化スタイル */
+        @media (orientation: landscape) {
+            body {
+                background-color: #1a1a1a !important;
+                flex-direction: row !important;
+            }
+            main {
+                padding-bottom: 0 !important;
+                padding-right: 0 !important;
+                height: 100dvh !important;
+                width: calc(100% - 90px) !important;
+            }
+            nav {
+                top: 0 !important;
+                bottom: 0 !important;
+                right: 0 !important;
+                left: auto !important;
+                width: 90px !important;
+                height: 100dvh !important;
+                flex-direction: column !important;
+                justify-content: center !important;
+                gap: 1.5rem !important;
+                border-radius: 0 !important;
+                border-left: 1px solid rgba(0,0,0,0.1) !important;
+                border-top: none !important;
+                padding: 1rem 0 !important;
+                margin: 0 !important;
+                max-w: none !important;
+            }
+            .landscape-menu-btn {
+                display: flex !important;
+            }
+            .landscape-nav-links {
+                display: none !important;
+            }
+        }
+        
+        .landscape-menu-btn {
+            display: none;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-900 select-none overflow-hidden flex flex-col">
+
+    <div id="account-screen" class="fixed inset-0 bg-white z-50 flex flex-col items-center justify-center p-6">
+        <div class="w-full max-w-sm text-center">
+            <div class="w-16 h-16 bg-pink-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <i data-lucide="user" class="w-8 h-8 text-pink-500"></i>
+            </div>
+            <h2 class="text-2xl font-bold mb-2 lang-txt" data-ja="思い出アカウント連携" data-en="Cloud Sync Account">思い出アカウント連携</h2>
+            <p class="text-gray-500 text-sm mb-6 lang-txt" data-ja="メールアドレスを入力して、複数デバイス間で思い出を同期します。" data-en="Enter your email to sync your memories across multiple devices.">メールアドレスを入力して、複数デバイス間で思い出を同期します。</p>
+            <input type="email" id="account-email" placeholder="example@mail.com" class="w-full border border-gray-300 rounded-xl px-4 py-3 mb-4 text-center focus:outline-pink-500">
+            <button onclick="login()" class="w-full bg-pink-500 text-white py-3 rounded-xl font-bold shadow-md active:scale-98 transition-transform lang-txt" data-ja="ログインして始める" data-en="Get Started">ログインして始める</button>
+        </div>
+    </div>
+
+    <div id="passcode-screen" class="hidden fixed inset-0 bg-white/95 backdrop-blur-md z-50 flex flex-col items-center justify-center">
+        <h2 class="text-xl font-bold mb-2 lang-txt" data-ja="パスコードロック" data-en="Passcode Lock">パスコードロック</h2>
+        <p class="text-gray-400 text-sm mb-6 lang-txt" data-ja="思い出を守るためパスコードを入力してください" data-en="Please enter passcode to unlock">思い出を守るためパスコードを入力してください</p>
+        <input type="text" id="passcode-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" oninput="checkPasscodeAuto(this)" class="tracking-widest text-center text-3xl w-32 border-b-2 border-gray-300 focus:outline-none focus:border-pink-500 mb-6" style="-webkit-text-security: disc;">
+        <div class="flex gap-4">
+            <button onclick="verifyPasscode()" class="bg-pink-500 text-white px-6 py-2 rounded-xl font-bold lang-txt" data-ja="解除" data-en="Unlock">解除</button>
+            <button onclick="cancelPasscode()" class="bg-gray-200 text-gray-700 px-4 py-2 rounded-xl lang-txt" data-ja="キャンセル" data-en="Cancel">キャンセル</button>
+        </div>
+    </div>
+
+    <main class="flex-1 overflow-y-auto pb-28 landscape:pb-0 relative h-[100dvh]">
+        
+        <section id="view-camera" class="h-full flex flex-col landscape:flex-row camera-leather text-white relative overflow-hidden">
+            <div class="h-16 w-full camera-metal flex justify-between items-center px-4 relative z-10 landscape:h-full landscape:w-20 landscape:flex-col landscape:py-6 landscape:border-b-0 landscape:border-r-2">
+                <div class="font-black text-xl text-gray-800 tracking-tighter drop-shadow-sm flex items-center gap-2 landscape:rotate-90 landscape:my-12 landscape:text-2xl">
+                    Classic M
+                </div>
+                <div class="w-10 h-6 bg-black/80 rounded border-2 border-gray-400 shadow-inner landscape:w-12 landscape:h-8"></div>
+            </div>
+
+            <div class="flex-1 flex items-center justify-center p-4 sm:p-6 relative z-10 landscape:h-full landscape:p-2">
+                <div class="w-full max-w-md aspect-[4/3] camera-screen relative overflow-hidden bg-black landscape:h-[95dvh] landscape:w-auto landscape:aspect-[4/3]">
+                    <video id="video-preview" autoplay playsinline muted class="w-full h-full object-cover filter-active transition-transform duration-200 origin-center"></video>
+                    <div id="video-timer" class="hidden absolute top-4 left-1/2 -translate-x-1/2 bg-red-600 px-3 py-1 rounded-full text-xs font-bold animate-pulse shadow-md border border-white/20 z-20">00:00</div>
+                    <div id="dual-preview" class="hidden absolute top-4 right-4 w-20 h-28 border-2 border-white/50 rounded-md overflow-hidden bg-gray-800 shadow-lg backdrop-blur-sm z-20">
+                        <div class="w-full h-full flex items-center justify-center text-[10px] font-bold text-gray-400 lang-txt" data-ja="サブ" data-en="Sub">サブ</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-6 py-4 flex flex-col gap-4 relative z-10 landscape:h-full landscape:w-80 landscape:justify-center landscape:p-6 landscape:gap-6 bg-black/20">
+                <div class="flex justify-center gap-6 text-[11px] font-bold bg-black/40 w-max mx-auto px-5 py-1.5 rounded-full border border-gray-700 shadow-inner tracking-wider landscape:gap-4 landscape:px-6 landscape:py-2.5 landscape:text-sm">
+                    <button id="mode-photo" onclick="setCaptureMode('photo')" class="text-white border-b-2 border-yellow-500 pb-0.5 lang-txt" data-ja="PHOTO" data-en="PHOTO">PHOTO</button>
+                    <button id="mode-video" onclick="setCaptureMode('video')" class="text-gray-400 pb-0.5 lang-txt" data-ja="VIDEO" data-en="VIDEO">VIDEO</button>
+                </div>
+                
+                <div class="flex flex-col items-center gap-1 bg-black/40 rounded-xl p-2 border border-gray-800 landscape:p-3">
+                    <span class="text-[9px] font-bold text-gray-400 tracking-wider landscape:text-xs">ZOOM</span>
+                    <div class="flex gap-1.5 justify-center w-full landscape:gap-2">
+                        <button onclick="setZoom(0.5)" id="zoom-btn-0.5" class="w-11 h-11 rounded-lg silver-btn text-gray-800 font-bold text-xs flex items-center justify-center landscape:w-14 landscape:h-14 landscape:text-sm">0.5x</button>
+                        <button onclick="setZoom(1.0)" id="zoom-btn-1.0" class="w-11 h-11 rounded-lg silver-btn text-gray-800 font-bold text-xs flex items-center justify-center border-2 border-yellow-500 landscape:w-14 landscape:h-14 landscape:text-sm">1x</button>
+                        <button onclick="setZoom(2.0)" id="zoom-btn-2.0" class="w-11 h-11 rounded-lg silver-btn text-gray-800 font-bold text-xs flex items-center justify-center landscape:w-14 landscape:h-14 landscape:text-sm">2x</button>
+                        <button onclick="setZoom(5.0)" id="zoom-btn-5.0" class="w-11 h-11 rounded-lg silver-btn text-gray-800 font-bold text-xs flex items-center justify-center landscape:w-14 landscape:h-14 landscape:text-sm">5x</button>
+                        <button onclick="setZoom(10.0)" id="zoom-btn-10.0" class="w-11 h-11 rounded-lg silver-btn text-gray-800 font-bold text-xs flex items-center justify-center landscape:w-14 landscape:h-14 landscape:text-sm">10x</button>
+                    </div>
+                </div>
+
+                <div class="flex justify-between items-center px-2 landscape:w-full landscape:px-4">
+                    <div class="flex gap-3 landscape:gap-4">
+                        <button onclick="openLastMediaPreview()" class="w-12 h-12 rounded-full border-2 border-gray-400 overflow-hidden bg-black shadow-lg active:scale-95 transition-transform landscape:w-16 landscape:h-16">
+                            <img id="last-photo-preview" class="w-full h-full object-cover hidden">
+                            <div id="last-video-icon" class="w-full h-full flex items-center justify-center text-white hidden"><i data-lucide="video" class="w-5 h-5 landscape:w-7 landscape:h-7"></i></div>
+                        </button>
+                        <button onclick="toggleFilter()" class="w-12 h-12 rounded-full silver-btn flex flex-col items-center justify-center shadow-lg relative transition-transform landscape:w-16 landscape:h-16">
+                            <span class="text-[8px] font-bold text-gray-800 landscape:text-[10px]">FILTER</span>
+                            <div id="filter-status-indicator" class="w-2 h-2 bg-green-500 rounded-full mt-0.5 shadow-[0_0_5px_#22c55e] landscape:w-2.5 landscape:h-2.5"></div>
+                        </button>
+                    </div>
+
+                    <button id="shutter-btn" onclick="handleShutter()" class="w-20 h-20 rounded-full silver-btn flex items-center justify-center transition-transform active:scale-95 active:translate-y-1 z-20 relative before:content-[''] before:absolute before:inset-1 before:rounded-full before:border before:border-gray-400/50 landscape:w-24 landscape:h-24">
+                        <span id="shutter-inner" class="text-gray-600 font-bold text-xs drop-shadow-md landscape:text-sm">SHUTTER</span>
+                    </button>
+
+                    <div class="flex gap-3 items-center landscape:gap-4">
+                        <button onclick="switchCamera()" class="w-12 h-12 rounded-full bg-gradient-to-br from-yellow-400 to-yellow-600 border-2 border-yellow-200 flex items-center justify-center shadow-lg active:scale-95 transition-transform landscape:w-16 landscape:h-16">
+                            <i data-lucide="refresh-cw" class="w-5 h-5 text-yellow-900 drop-shadow-sm landscape:w-7 landscape:h-7"></i>
+                        </button>
+                        <button id="dual-btn" onclick="toggleDualMode()" class="w-12 h-12 rounded-full silver-btn flex flex-col items-center justify-center shadow-lg transition-transform active:scale-95 landscape:w-16 landscape:h-16">
+                            <i data-lucide="layers" class="w-4 h-4 text-gray-800 mb-0.5 drop-shadow-sm landscape:w-6 landscape:h-6"></i>
+                            <span id="dual-btn-text" class="text-[8px] font-bold text-gray-800 landscape:text-[10px]">DUAL</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="view-album" class="hidden p-4">
+            <div class="flex justify-between items-center mb-4">
+                <h1 class="text-2xl font-bold flex items-center gap-2">
+                    <i data-lucide="heart" class="text-pink-500 fill-pink-500"></i> <span class="lang-txt" data-ja="メモリー" data-en="Memories">メモリー</span>
+                </h1>
+                <button onclick="createNewAlbum()" class="bg-pink-100 text-pink-600 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1">
+                    <i data-lucide="folder-plus" class="w-4 h-4"></i> <span class="lang-txt" data-ja="アルバム作成" data-en="New Album">アルバム作成</span>
+                </button>
+            </div>
+            
+            <div class="flex gap-2 mb-4 bg-gray-200 p-1 rounded-lg text-sm">
+                <button id="tab-all" onclick="switchAlbumTab('all')" class="flex-1 py-1.5 bg-white rounded-md shadow-xs text-center font-medium lang-txt" data-ja="すべて" data-en="All">すべて</button>
+                <button id="tab-folders" onclick="switchAlbumTab('folders')" class="flex-1 py-1.5 text-center text-gray-600 lang-txt" data-ja="アルバム別" data-en="Albums">アルバム別</button>
+            </div>
+
+            <div id="all-photos-container">
+                <div id="photos-grid" class="grid grid-cols-3 gap-2"></div>
+            </div>
+
+            <div id="folders-container" class="hidden flex flex-col gap-3"></div>
+
+            <div id="empty-state" class="text-center py-20 text-gray-400 hidden">
+                <i data-lucide="image" class="w-12 h-12 mx-auto mb-2 opacity-50"></i>
+                <p class="lang-txt" data-ja="まだ思い出がありません。" data-en="No memories yet.">まだ思い出がありません。</p>
+            </div>
+        </section>
+
+        <section id="view-map" class="hidden h-full flex flex-col">
+            <div id="map" class="w-full flex-1 min-h-[400px]"></div>
+        </section>
+
+        <section id="view-stats" class="hidden p-6">
+            <h1 class="text-2xl font-bold mb-6 lang-txt" data-ja="📊 統計" data-en="📊 Stats">📊 統計</h1>
+            <div class="grid grid-cols-2 gap-4 mb-6">
+                <div class="bg-white p-4 rounded-xl shadow-xs border border-gray-100">
+                    <p class="text-gray-500 text-xs lang-txt" data-ja="総撮影枚数" data-en="Total Photos">総撮影枚数</p>
+                    <p id="stat-count" class="text-3xl font-bold text-pink-500 mt-1">0枚</p>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-xs border border-gray-100">
+                    <p class="text-gray-500 text-xs lang-txt" data-ja="動画合計" data-en="Total Videos">動画合計</p>
+                    <p id="stat-video-count" class="text-3xl font-bold text-blue-500 mt-1">0本</p>
+                </div>
+            </div>
+        </section>
+
+        <section id="view-settings" class="hidden p-6">
+            <h1 class="text-2xl font-bold mb-6 lang-txt" data-ja="⚙️ 設定" data-en="⚙️ Settings">⚙️ 設定</h1>
+            <div class="bg-white rounded-xl shadow-xs border border-gray-100 divide-y divide-gray-100">
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm">Language / 言語</p>
+                        <p class="text-xs text-gray-400">Select application language</p>
+                    </div>
+                    <select id="lang-select" onchange="changeLanguage(this.value)" class="text-xs bg-gray-100 p-2 rounded-lg font-bold">
+                        <option value="ja">日本語</option>
+                        <option value="en">English</option>
+                    </select>
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm lang-txt" data-ja="シャッター音" data-en="Shutter Sound">シャッター音</p>
+                        <p class="text-xs text-gray-400 lang-txt" data-ja="撮影時にシャッター音を鳴らします" data-en="Play sounds when capturing">撮影時にシャッター音を鳴らします</p>
+                    </div>
+                    <input type="checkbox" id="shutter-sound-toggle" onchange="toggleShutterSound(this.checked)" class="w-5 h-5 accent-pink-500" checked>
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm lang-txt" data-ja="パスコードロック" data-en="Passcode Lock">パスコードロック</p>
+                        <p class="text-xs text-gray-400" id="passcode-status-text">オフ</p>
+                    </div>
+                    <button onclick="setupPasscode()" class="text-xs bg-pink-100 text-pink-600 px-3 py-1.5 rounded-lg font-bold lang-txt" data-ja="設定/変更" data-en="Change">設定/変更</button>
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm lang-txt" data-ja="現在のアカウント" data-en="Account">現在のアカウント</p>
+                        <p id="current-user-email" class="text-xs text-gray-400">-</p>
+                    </div>
+                    <button onclick="logout()" class="text-xs bg-gray-100 text-gray-600 px-3 py-1.5 rounded-lg lang-txt" data-ja="ログアウト" data-en="Sign Out">ログアウト</button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <div id="detail-modal" class="hidden fixed inset-0 bg-black z-50 flex flex-col justify-between text-white select-none">
+        <div class="flex justify-between items-center p-4 bg-gradient-to-b from-black/80 to-transparent z-10">
+            <button onclick="closeDetailModal()" class="p-2"><i data-lucide="chevron-left" class="w-6 h-6"></i></button>
+            <div class="text-center">
+                <input type="text" id="modal-title-input" class="bg-transparent text-center font-bold border-b border-transparent focus:border-white focus:outline-none px-2 py-0.5 text-lg" placeholder="Title">
+            </div>
+            <button onclick="deleteCurrentMedia()" class="p-2 text-red-400 active:scale-90"><i data-lucide="trash-2" class="w-6 h-6"></i></button>
+        </div>
+
+        <div id="modal-media-container" class="flex-1 flex items-center justify-center overflow-hidden p-2 relative">
+            <div id="crop-wrapper" class="relative max-w-full max-h-full flex items-center justify-center">
+                <img id="modal-img" class="max-w-full max-h-full object-contain hidden pointer-events-none transition-transform duration-200">
+                <video id="modal-video" class="max-w-full max-h-full object-contain hidden pointer-events-none transition-transform duration-200" loop></video>
+                
+                <div id="crop-box" class="crop-resizer hidden">
+                    <div class="crop-handle -top-3.5 -left-3.5 cursor-nwse-resize" data-handle="tl"></div>
+                    <div class="crop-handle -top-3.5 -right-3.5 cursor-nesw-resize" data-handle="tr"></div>
+                    <div class="crop-handle -bottom-3.5 -left-3.5 cursor-nesw-resize" data-handle="bl"></div>
+                    <div class="crop-handle -bottom-3.5 -right-3.5 cursor-nwse-resize" data-handle="br"></div>
+                </div>
+            </div>
+        </div>
+
+        <div id="detail-info-panel" class="absolute bottom-0 left-0 right-0 bg-gray-900/95 backdrop-blur-lg rounded-t-2xl p-5 border-t border-gray-800 transition-transform duration-300 translate-y-[calc(100%-40px)] z-30">
+            <div class="w-12 h-1 bg-gray-700 rounded-full mx-auto mb-4 cursor-pointer" onclick="toggleDetailPanel()"></div>
+            <div class="space-y-3 text-sm text-gray-300">
+                <div>
+                    <span class="text-xs text-gray-500 font-bold block lang-txt" data-ja="撮影日時" data-en="Date & Time">撮影日時</span>
+                    <p id="info-date" class="text-white font-medium">-</p>
+                </div>
+                <div>
+                    <span class="text-xs text-gray-500 font-bold block lang-txt" data-ja="位置情報" data-en="Location">位置情報</span>
+                    <p id="info-location" class="text-white font-medium">-</p>
+                </div>
+                <div>
+                    <span class="text-xs text-gray-500 font-bold block lang-txt" data-ja="アルバム" data-en="Album">アルバム</span>
+                    <p id="info-album" class="text-pink-400 font-semibold">-</p>
+                </div>
+                <div class="pt-2 flex gap-2">
+                    <button id="info-edit-btn" onclick="startCropping()" class="flex-1 bg-gray-800 hover:bg-gray-700 text-white font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 border border-gray-700">
+                        <i data-lucide="crop" class="w-4 h-4"></i><span class="lang-txt" data-ja="編集 (トリミング)" data-en="Crop Image">編集 (トリミング)</span>
+                    </button>
+                    <button id="info-save-crop-btn" onclick="saveCroppedImage()" class="flex-1 bg-pink-600 hover:bg-pink-500 text-white font-bold py-2.5 px-4 rounded-xl hidden flex items-center justify-center gap-2">
+                        <i data-lucide="check" class="w-4 h-4"></i><span class="lang-txt" data-ja="決定" data-en="Apply">決定</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="p-4 bg-gradient-to-t from-black/80 to-transparent flex justify-around items-center text-sm z-10 pb-12">
+            <button onclick="assignToAlbumPrompt()" class="flex flex-col items-center gap-1 text-gray-300 active:text-pink-400">
+                <i data-lucide="folder-heart" class="w-5 h-5"></i><span class="lang-txt" data-ja="アルバムに追加" data-en="Add to Album">アルバムに追加</span>
+            </button>
+        </div>
+    </div>
+
+    <nav class="fixed bottom-6 left-6 right-6 bg-white/95 backdrop-blur-md border border-gray-200/60 flex justify-center gap-2 py-2.5 rounded-2xl z-40 shadow-xl max-w-md mx-auto px-2">
+        <button onclick="openLandscapeMenu()" class="landscape-menu-btn flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-600 font-bold">
+            <i data-lucide="menu" class="w-6 h-6 text-pink-500"></i><span class="lang-txt" data-ja="メニュー" data-en="Menu">メニュー</span>
+        </button>
+
+        <div class="flex w-full justify-center gap-2 landscape:hidden">
+            <button onclick="trySwitchView('camera')" id="nav-camera" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400 nav-active">
+                <i data-lucide="camera" class="w-5 h-5"></i><span class="lang-txt" data-ja="撮る" data-en="Camera">撮る</span>
+            </button>
+            <button onclick="trySwitchView('album')" id="nav-album" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400">
+                <i data-lucide="image" class="w-5 h-5"></i><span class="lang-txt" data-ja="思い出" data-en="Memories">思い出</span>
+            </button>
+            <button onclick="trySwitchView('map')" id="nav-map" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400">
+                <i data-lucide="map-pin" class="w-5 h-5"></i><span class="lang-txt" data-ja="マップ" data-en="Map">マップ</span>
+            </button>
+            <button onclick="trySwitchView('stats')" id="nav-stats" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400">
+                <i data-lucide="bar-chart-3" class="w-5 h-5"></i><span class="lang-txt" data-ja="統計" data-en="Stats">統計</span>
+            </button>
+            <button onclick="trySwitchView('settings')" id="nav-settings" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400">
+                <i data-lucide="settings" class="w-5 h-5"></i><span class="lang-txt" data-ja="設定" data-en="Settings">設定</span>
+            </button>
+        </div>
+    </nav>
+
+    <div id="landscape-menu-popup" class="hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-xs w-full p-4 space-y-2 text-center shadow-2xl">
+            <h3 class="text-gray-400 text-xs font-bold tracking-wider mb-2 lang-txt" data-ja="メニューを選択" data-en="Select Menu">メニューを選択</h3>
+            <button onclick="selectLandscapeMenu('camera')" class="w-full py-3 bg-gray-50 rounded-xl font-bold flex items-center justify-center gap-2 active:bg-pink-50"><i data-lucide="camera" class="w-5 h-5 text-pink-500"></i><span class="lang-txt" data-ja="撮る" data-en="Camera">撮る</span></button>
+            <button onclick="selectLandscapeMenu('album')" class="w-full py-3 bg-gray-50 rounded-xl font-bold flex items-center justify-center gap-2 active:bg-pink-50"><i data-lucide="image" class="w-5 h-5 text-pink-500"></i><span class="lang-txt" data-ja="思い出" data-en="Memories">思い出</span></button>
+            <button onclick="selectLandscapeMenu('map')" class="w-full py-3 bg-gray-50 rounded-xl font-bold flex items-center justify-center gap-2 active:bg-pink-50"><i data-lucide="map-pin" class="w-5 h-5 text-pink-500"></i><span class="lang-txt" data-ja="マップ" data-en="Map">マップ</span></button>
+            <button onclick="selectLandscapeMenu('stats')" class="w-full py-3 bg-gray-50 rounded-xl font-bold flex items-center justify-center gap-2 active:bg-pink-50"><i data-lucide="bar-chart-3" class="w-5 h-5 text-pink-500"></i><span class="lang-txt" data-ja="統計" data-en="Stats">統計</span></button>
+            <button onclick="selectLandscapeMenu('settings')" class="w-full py-3 bg-gray-50 rounded-xl font-bold flex items-center justify-center gap-2 active:bg-pink-50"><i data-lucide="settings" class="w-5 h-5 text-pink-500"></i><span class="lang-txt" data-ja="設定" data-en="Settings">設定</span></button>
+            <button onclick="closeLandscapeMenu()" class="w-full py-2 mt-2 text-sm text-gray-500 font-semibold">キャンセル</button>
+        </div>
+    </div>
+
+    <script>
+        let db;
+        let localStream;
+        let currentFacingMode = 'environment';
+        let isFilterOn = true;
+        let isDualMode = false;
+        let mapInstance = null;
+        let mapMarkers = [];
+        
+        let currentMode = 'photo'; 
+        let isRecording = false;
+        let mediaRecorder;
+        let recordedChunks = [];
+        let timerInterval;
+        let recordingSeconds = 0;
+        let currentUserEmail = "";
+        let currentAlbumTab = 'all'; 
+        let currentViewingPhotoId = null; 
+        let pendingViewName = null; 
+        let allMediaItems = [];
+
+        let isShutterSoundOn = true; 
+        let isPasscodeUnlockedSession = false;
+        let currentLang = localStorage.getItem('memories_lang') || 'ja';
+
+        let currentZoom = 1.0;
+        let customAlbums = JSON.parse(localStorage.getItem('memories_custom_albums')) || [];
+
+        // スワイプ・ジェスチャー追跡用変数
+        let touchStartX = 0;
+        let touchStartY = 0;
+        let touchEndX = 0;
+        let touchEndY = 0;
+        let isPanelOpen = false;
+
+        // トリミングデータ管理
+        let isCroppingActive = false;
+        let cropBoxData = { top: 50, left: 50, width: 200, height: 200 };
+        let activeHandle = null;
+
+        window.addEventListener('DOMContentLoaded', () => {
+            lucide.createIcons();
+            initDatabase();
+            checkLoginStatus();
+            updatePasscodeUI();
+            applyLanguage();
+            setCaptureMode('photo');
+            initDetailGestures();
+            initCropEvents();
+        });
+
+        function changeLanguage(lang) {
+            currentLang = lang;
+            localStorage.setItem('memories_lang', lang);
+            applyLanguage();
+        }
+
+        function applyLanguage() {
+            document.querySelectorAll('.lang-txt').forEach(el => {
+                const ja = el.getAttribute('data-ja');
+                const en = el.getAttribute('data-en');
+                el.innerText = currentLang === 'ja' ? ja : en;
+            });
+            if(document.getElementById('lang-select')) document.getElementById('lang-select').value = currentLang;
+            const titleInput = document.getElementById('modal-title-input');
+            if(titleInput) titleInput.placeholder = currentLang === 'ja' ? 'タイトルを入力' : 'Enter Title';
+        }
+
+        function checkLoginStatus() {
+            const savedEmail = localStorage.getItem('memories_user_email');
+            if (savedEmail) {
+                currentUserEmail = savedEmail;
+                document.getElementById('account-screen').classList.add('hidden');
+                document.getElementById('current-user-email').innerText = savedEmail;
+                startCamera();
+            } else {
+                document.getElementById('account-screen').classList.remove('hidden');
+            }
+        }
+
+        function login() {
+            const emailInput = document.getElementById('account-email').value.trim();
+            if (!emailInput || !emailInput.includes('@')) {
+                alert(currentLang === 'ja' ? '正しいメールアドレスを入力してください。' : 'Please enter a valid email.');
+                return;
+            }
+            localStorage.setItem('memories_user_email', emailInput);
+            currentUserEmail = emailInput;
+            document.getElementById('account-screen').classList.add('hidden');
+            document.getElementById('current-user-email').innerText = emailInput;
+            startCamera();
+            loadPhotos();
+        }
+
+        function logout() {
+            if(confirm(currentLang === 'ja' ? 'ログアウトしますか？' : 'Sign out?')) {
+                localStorage.removeItem('memories_user_email');
+                if (localStream) localStream.getTracks().forEach(track => track.stop());
+                location.reload();
+            }
+        }
+
+        function initDatabase() {
+            const request = indexedDB.open('MemoriesAppDB', 3);
+            request.onupgradeneeded = (e) => {
+                const dbInstance = e.target.result;
+                if (!dbInstance.objectStoreNames.contains('photos')) {
+                    dbInstance.createObjectStore('photos', { keyPath: 'id', autoIncrement: true });
+                }
+            };
+            request.onsuccess = (e) => { 
+                db = e.target.result; 
+                loadPhotos(); 
+            };
+        }
+
+        function updateVideoTransform() {
+            const video = document.getElementById('video-preview');
+            const scaleX = currentFacingMode === 'user' ? -1 : 1;
+            const displayZoom = currentZoom < 1.0 ? 1.0 : currentZoom;
+            video.style.transform = `scaleX(${scaleX}) scale(${displayZoom})`;
+        }
+
+        // --- 0.5倍(超広角)対応を含めたカメラ起動 ---
+        async function startCamera() {
+            if (localStream) {
+                localStream.getTracks().forEach(track => track.stop());
+            }
+            
+            let constraints = {
+                video: { facingMode: currentFacingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+                audio: true
+            };
+
+            // 0.5倍かつ外カメラ選択時、デバイスの背面超広角カメラを探す
+            if (currentFacingMode === 'environment' && currentZoom === 0.5) {
+                try {
+                    const devices = await navigator.mediaDevices.enumerateDevices();
+                    const videoDevices = devices.filter(d => d.kind === 'videoinput');
+                    // ラベルから超広角らしきものを特定
+                    const ultraWide = videoDevices.find(d => d.label.toLowerCase().includes('ultra') || d.label.includes('広角') || d.label.toLowerCase().includes('0.5x'));
+                    if (ultraWide) {
+                        constraints.video = { deviceId: { exact: ultraWide.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } };
+                    }
+                } catch(e) {
+                    console.log("Device enumeration error:", e);
+                }
+            }
+
+            navigator.mediaDevices.getUserMedia(constraints).then(stream => {
+                localStream = stream;
+                document.getElementById('video-preview').srcObject = stream;
+                
+                const track = stream.getVideoTracks()[0];
+                if (currentZoom >= 1.0 && track.getCapabilities) {
+                    const capabilities = track.getCapabilities();
+                    if (capabilities.zoom) {
+                        track.applyConstraints({
+                            advanced: [{ zoom: Math.min(currentZoom, capabilities.zoom.max) }]
+                        }).catch(e => console.log("Zoom not supported by API:", e));
+                    }
+                }
+            }).catch(err => {
+                console.error("Camera access error:", err);
+            });
+        }
+
+        function switchCamera() {
+            currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
+            
+            const zoom05Btn = document.getElementById('zoom-btn-0.5');
+            if (currentFacingMode === 'user') {
+                zoom05Btn.style.display = 'none';
+                if (currentZoom === 0.5) setZoom(1.0); 
+            } else {
+                zoom05Btn.style.display = 'flex';
+            }
+            
+            updateVideoTransform();
+            startCamera();
+        }
+
+        function setZoom(zoomValue) {
+            const needsRestart = (currentZoom === 0.5 && zoomValue !== 0.5) || (currentZoom !== 0.5 && zoomValue === 0.5);
+            currentZoom = zoomValue;
+            
+            const zoomValues = [0.5, 1.0, 2.0, 5.0, 10.0];
+            zoomValues.forEach(val => {
+                const btn = document.getElementById(`zoom-btn-${val}`);
+                if (btn) btn.style.border = '1px solid #555';
+            });
+            
+            const activeBtn = document.getElementById(`zoom-btn-${zoomValue}`);
+            if (activeBtn) activeBtn.style.border = '2px solid #eab308';
+
+            updateVideoTransform();
+
+            if (needsRestart && currentFacingMode === 'environment') {
+                startCamera();
+            }
+        }
+
+        function handleShutter() {
+            if (currentMode === 'photo') {
+                takePhoto();
+            } else {
+                toggleRecording();
+            }
+        }
+
+        function takePhoto() {
+            playShutterSound();
+            
+            const video = document.getElementById('video-preview');
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d');
+            
+            if (currentFacingMode === 'user') {
+                ctx.translate(canvas.width, 0);
+                ctx.scale(-1, 1);
+            }
+            
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            
+            if (isFilterOn) {
+                ctx.fillStyle = "rgba(255, 200, 150, 0.2)";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+            saveMedia({ type: 'photo', src: dataUrl, date: new Date().getTime(), folder: 'all' });
+            
+            const preview = document.getElementById('last-photo-preview');
+            preview.src = dataUrl;
+            preview.classList.remove('hidden');
+            document.getElementById('last-video-icon').classList.add('hidden');
+        }
+
+        // --- iPhoneの純正に寄せた高精度レック音生成 ---
+        function playRecordSound(isStart) {
+            if (!isShutterSoundOn) return;
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                const ctx = new AudioContext();
+                
+                if (isStart) {
+                    // 開始音: ピピッ (短く高い2音の連続音)
+                    let osc1 = ctx.createOscillator();
+                    let gain1 = ctx.createGain();
+                    osc1.type = 'sine';
+                    osc1.frequency.setValueAtTime(550, ctx.currentTime);
+                    gain1.gain.setValueAtTime(0.3, ctx.currentTime);
+                    gain1.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.08);
+                    osc1.connect(gain1);
+                    gain1.connect(ctx.destination);
+                    osc1.start();
+                    osc1.stop(ctx.currentTime + 0.08);
+
+                    setTimeout(() => {
+                        let osc2 = ctx.createOscillator();
+                        let gain2 = ctx.createGain();
+                        osc2.type = 'sine';
+                        osc2.frequency.setValueAtTime(660, ctx.currentTime);
+                        gain2.gain.setValueAtTime(0.3, ctx.currentTime);
+                        gain2.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.1);
+                        osc2.connect(gain2);
+                        gain2.connect(ctx.destination);
+                        osc2.start();
+                        osc2.stop(ctx.currentTime + 0.1);
+                    }, 80);
+                } else {
+                    // 停止音: ピピッ (高い音から低い音へ下がる連続音)
+                    let osc1 = ctx.createOscillator();
+                    let gain1 = ctx.createGain();
+                    osc1.type = 'sine';
+                    osc1.frequency.setValueAtTime(660, ctx.currentTime);
+                    gain1.gain.setValueAtTime(0.3, ctx.currentTime);
+                    gain1.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.08);
+                    osc1.connect(gain1);
+                    gain1.connect(ctx.destination);
+                    osc1.start();
+                    osc1.stop(ctx.currentTime + 0.08);
+
+                    setTimeout(() => {
+                        let osc2 = ctx.createOscillator();
+                        let gain2 = ctx.createGain();
+                        osc2.type = 'sine';
+                        osc2.frequency.setValueAtTime(440, ctx.currentTime);
+                        gain2.gain.setValueAtTime(0.3, ctx.currentTime);
+                        gain2.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.12);
+                        osc2.connect(gain2);
+                        gain2.connect(ctx.destination);
+                        osc2.start();
+                        osc2.stop(ctx.currentTime + 0.12);
+                    }, 80);
+                }
+            } catch(e) {
+                console.log("Audio play error", e);
+            }
+        }
+
+        function toggleRecording() {
+            if (!isRecording) {
+                playRecordSound(true); // 開始音
+                recordedChunks = [];
+                const options = { mimeType: 'video/webm' }; 
+                try {
+                    mediaRecorder = new MediaRecorder(localStream, options);
+                } catch (e) {
+                    console.error('MediaRecorder error:', e);
+                    return;
+                }
+                
+                mediaRecorder.ondataavailable = event => {
+                    if (event.data.size > 0) recordedChunks.push(event.data);
+                };
+                
+                mediaRecorder.onstop = () => {
+                    const blob = new Blob(recordedChunks, { type: 'video/webm' });
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                        saveMedia({ type: 'video', src: reader.result, date: new Date().getTime(), folder: 'all' });
+                    };
+                    reader.readAsDataURL(blob);
+                    
+                    document.getElementById('last-photo-preview').classList.add('hidden');
+                    document.getElementById('last-video-icon').classList.remove('hidden');
+                };
+                
+                mediaRecorder.start();
+                isRecording = true;
+                recordingSeconds = 0;
+                document.getElementById('video-timer').innerText = "00:00";
+                document.getElementById('video-timer').classList.remove('hidden');
+                document.getElementById('shutter-inner').innerText = "STOP";
+                
+                timerInterval = setInterval(() => {
+                    recordingSeconds++;
+                    const m = String(Math.floor(recordingSeconds / 60)).padStart(2, '0');
+                    const s = String(recordingSeconds % 60).padStart(2, '0');
+                    document.getElementById('video-timer').innerText = `${m}:${s}`;
+                }, 1000);
+            } else {
+                playRecordSound(false); // 停止音
+                mediaRecorder.stop();
+                isRecording = false;
+                clearInterval(timerInterval);
+                document.getElementById('video-timer').classList.add('hidden');
+                document.getElementById('shutter-inner').innerText = "SHUTTER";
+            }
+        }
+
+        function playShutterSound() {
+            if (!isShutterSoundOn) return;
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                const ctx = new AudioContext();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(800, ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(200, ctx.currentTime + 0.15);
+                gain.gain.setValueAtTime(0.5, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.15);
+            } catch(e){}
+        }
+
+        function saveMedia(item) {
+            if (!db) return;
+            const tx = db.transaction('photos', 'readwrite');
+            tx.objectStore('photos').add(item);
+            tx.oncomplete = () => { loadPhotos(); };
+        }
+
+        function loadPhotos() {
+            if (!db) return;
+            const tx = db.transaction('photos', 'readonly');
+            const store = tx.objectStore('photos');
+            const req = store.getAll();
+            req.onsuccess = () => {
+                allMediaItems = req.result.sort((a,b) => b.date - a.date);
+                renderAlbumView();
+                updateStats();
+                updateMapMarkers();
+                
+                if (allMediaItems.length > 0) {
+                    const last = allMediaItems[0];
+                    const preview = document.getElementById('last-photo-preview');
+                    const icon = document.getElementById('last-video-icon');
+                    if (last.type === 'photo') {
+                        preview.src = last.src;
+                        preview.classList.remove('hidden');
+                        icon.classList.add('hidden');
+                    } else {
+                        preview.classList.add('hidden');
+                        icon.classList.remove('hidden');
+                    }
+                }
+            };
+        }
+
+        // --- アルバム手動作成機能 ---
+        function createNewAlbum() {
+            const name = prompt(currentLang === 'ja' ? '新しいアルバム名を入力してください:' : 'Enter new album name:');
+            if (!name || name.trim() === "") return;
+            
+            if (!customAlbums.includes(name.trim())) {
+                customAlbums.push(name.trim());
+                localStorage.setItem('memories_custom_albums', JSON.stringify(customAlbums));
+                renderAlbumView();
+            }
+        }
+
+        function renderAlbumView() {
+            const grid = document.getElementById('photos-grid');
+            const folders = document.getElementById('folders-container');
+            const emptyState = document.getElementById('empty-state');
+            
+            grid.innerHTML = '';
+            folders.innerHTML = '';
+            
+            let displayItems = allMediaItems;
+            if (currentAlbumTab !== 'all') {
+                displayItems = allMediaItems.filter(item => item.folder === currentAlbumTab);
+            }
+            
+            if (currentAlbumTab === 'all') {
+                document.getElementById('all-photos-container').classList.remove('hidden');
+                folders.classList.add('hidden');
+                
+                if (displayItems.length === 0) {
+                    emptyState.classList.remove('hidden');
+                } else {
+                    emptyState.classList.add('hidden');
+                    displayItems.forEach(item => {
+                        const div = document.createElement('div');
+                        div.className = "aspect-square relative rounded-lg overflow-hidden bg-gray-100 border border-gray-200/50 active:opacity-80 transition-opacity cursor-pointer";
+                        div.onclick = () => openDetailModal(item.id);
+                        
+                        if (item.type === 'photo') {
+                            div.innerHTML = `<img src="${item.src}" class="w-full h-full object-cover">`;
+                        } else {
+                            div.innerHTML = `
+                                <video src="${item.src}" class="w-full h-full object-cover"></video>
+                                <div class="absolute inset-0 flex items-center justify-center bg-black/20"><i data-lucide="play" class="w-6 h-6 text-white drop-shadow-md"></i></div>
+                            `;
+                        }
+                        grid.appendChild(div);
+                    });
+                }
+            } else {
+                document.getElementById('all-photos-container').classList.add('hidden');
+                folders.classList.remove('hidden');
+                emptyState.classList.add('hidden');
+                
+                // 純正フォルダー風リスト表示
+                const albumNames = ['all', ...customAlbums];
+                albumNames.forEach(folderName => {
+                    if (folderName === 'all') return;
+                    const count = allMediaItems.filter(i => i.folder === folderName).length;
+                    
+                    const fDiv = document.createElement('div');
+                    fDiv.className = "flex items-center justify-between p-4 bg-white rounded-xl border border-gray-100 shadow-xs cursor-pointer active:bg-gray-50";
+                    fDiv.onclick = () => {
+                        currentAlbumTab = folderName;
+                        document.getElementById('tab-folders').className = "flex-1 py-1.5 text-center text-gray-600";
+                        renderAlbumView();
+                    };
+                    fDiv.innerHTML = `
+                        <div class="flex items-center gap-3">
+                            <div class="w-12 h-12 bg-pink-50 rounded-lg flex items-center justify-center text-pink-500"><i data-lucide="folder" class="w-6 h-6"></i></div>
+                            <div>
+                                <h4 class="font-bold text-gray-800">${folderName}</h4>
+                                <p class="text-xs text-gray-400">${count}枚の思い出</p>
+                            </div>
+                        </div>
+                        <i data-lucide="chevron-right" class="w-5 h-5 text-gray-300"></i>
+                    `;
+                    folders.appendChild(fDiv);
+                });
+            }
+            lucide.createIcons();
+        }
+
+        function switchAlbumTab(tab) {
+            currentAlbumTab = tab;
+            const btnAll = document.getElementById('tab-all');
+            const btnFolders = document.getElementById('tab-folders');
+            
+            if (tab === 'all') {
+                btnAll.className = "flex-1 py-1.5 bg-white rounded-md shadow-xs text-center font-medium";
+                btnFolders.className = "flex-1 py-1.5 text-center text-gray-600";
+            } else {
+                btnFolders.className = "flex-1 py-1.5 bg-white rounded-md shadow-xs text-center font-medium";
+                btnAll.className = "flex-1 py-1.5 text-center text-gray-600";
+            }
+            renderAlbumView();
+        }
+
+        // --- ジェスチャー＆スワイプ（左右スワイプ・上下開閉） ---
+        function initDetailGestures() {
+            const modal = document.getElementById('detail-modal');
+            
+            modal.addEventListener('touchstart', (e) => {
+                // トリミング編集中の場合はスワイプ動作を無効化
+                if (isCroppingActive) return;
+                touchStartX = e.touches[0].clientX;
+                touchStartY = e.touches[0].clientY;
+            }, { passive: true });
+
+            modal.addEventListener('touchend', (e) => {
+                if (isCroppingActive) return;
+                touchEndX = e.changedTouches[0].clientX;
+                touchEndY = e.changedTouches[0].clientY;
+                handleDetailSwipe();
+            }, { passive: true });
+        }
+
+        function handleDetailSwipe() {
+            const diffX = touchEndX - touchStartX;
+            const diffY = touchEndY - touchStartY;
+            const threshold = 60;
+
+            // 縦軸のスワイプ検知が強い場合
+            if (Math.abs(diffY) > Math.abs(diffX)) {
+                if (diffY < -threshold) {
+                    // 上にスワイプ：詳細情報パネルを展開
+                    openDetailPanel();
+                } else if (diffY > threshold) {
+                    // 下にスワイプ
+                    if (isPanelOpen) {
+                        closeDetailPanel();
+                    } else {
+                        // パネルが閉じていれば写真一覧に戻る
+                        closeDetailModal();
+                    }
+                }
+            } else {
+                // 横軸のスワイプ（左右移動）
+                if (isPanelOpen) return; // パネル展開中は無効
+                if (Math.abs(diffX) > threshold) {
+                    const currentIndex = allMediaItems.findIndex(item => item.id === currentViewingPhotoId);
+                    if (currentIndex === -1) return;
+
+                    if (diffX < 0) {
+                        // 左スワイプ：次の写真へ
+                        if (currentIndex < allMediaItems.length - 1) {
+                            openDetailModal(allMediaItems[currentIndex + 1].id);
+                        }
+                    } else {
+                        // 右スワイプ：前の写真へ
+                        if (currentIndex > 0) {
+                            openDetailModal(allMediaItems[currentIndex - 1].id);
+                        }
+                    }
+                }
+            }
+        }
+
+        function openDetailPanel() {
+            const panel = document.getElementById('detail-info-panel');
+            panel.style.transform = "translateY(0)";
+            isPanelOpen = true;
+        }
+
+        function closeDetailPanel() {
+            const panel = document.getElementById('detail-info-panel');
+            panel.style.transform = "translateY(calc(100% - 40px))";
+            isPanelOpen = false;
+        }
+
+        function toggleDetailPanel() {
+            if (isPanelOpen) closeDetailPanel();
+            else openDetailPanel();
+        }
+
+        // --- 詳細表示（モーダル）展開 ---
+        function openDetailModal(id) {
+            currentViewingPhotoId = id;
+            const tx = db.transaction('photos', 'readonly');
+            tx.objectStore('photos').get(id).onsuccess = (e) => {
+                const item = e.target.result;
+                if (!item) return;
+
+                document.getElementById('detail-modal').classList.remove('hidden');
+                
+                const img = document.getElementById('modal-img');
+                const video = document.getElementById('modal-video');
+                const titleInput = document.getElementById('modal-title-input');
+                
+                titleInput.value = item.title || "";
+                titleInput.onblur = () => {
+                    item.title = titleInput.value;
+                    const utx = db.transaction('photos', 'readwrite');
+                    utx.objectStore('photos').put(item);
+                };
+
+                // トリミングのリセット
+                endCropping();
+
+                if (item.type === 'photo') {
+                    img.src = item.src;
+                    img.classList.remove('hidden');
+                    video.classList.add('hidden');
+                    document.getElementById('info-edit-btn').classList.remove('hidden');
+                } else {
+                    video.src = item.src;
+                    video.classList.remove('hidden');
+                    img.classList.add('hidden');
+                    video.play();
+                    document.getElementById('info-edit-btn').classList.add('hidden'); 
+                }
+
+                // メタ詳細情報の注入
+                const dateObj = new Date(item.date);
+                document.getElementById('info-date').innerText = dateObj.toLocaleString('ja-JP');
+                document.getElementById('info-location').innerText = "緯度: 35.6895, 経度: 139.6917 (東京)";
+                document.getElementById('info-album').innerText = item.folder === 'all' ? '未分類(すべて)' : item.folder;
+
+                closeDetailPanel();
+            };
+        }
+
+        function closeDetailModal() {
+            document.getElementById('modal-video').pause();
+            document.getElementById('detail-modal').classList.add('hidden');
+            endCropping();
+        }
+
+        // --- 🛠️ 復活したトリミング（Crop）編集機能 ---
+        function startCropping() {
+            if (isCroppingActive) return;
+            isCroppingActive = true;
+            
+            const cropBox = document.getElementById('crop-box');
+            const wrapper = document.getElementById('crop-wrapper');
+            
+            cropBox.classList.remove('hidden');
+            
+            // リサイザー初期化配置
+            const w = wrapper.clientWidth;
+            const h = wrapper.clientHeight;
+            cropBoxData = {
+                top: h * 0.2,
+                left: w * 0.2,
+                width: w * 0.6,
+                height: h * 0.6
+            };
+            applyCropBoxStyle();
+            
+            document.getElementById('info-edit-btn').classList.add('hidden');
+            document.getElementById('info-save-crop-btn').classList.remove('hidden');
+        }
+
+        function applyCropBoxStyle() {
+            const box = document.getElementById('crop-box');
+            box.style.top = `${cropBoxData.top}px`;
+            box.style.left = `${cropBoxData.left}px`;
+            box.style.width = `${cropBoxData.width}px`;
+            box.style.height = `${cropBoxData.height}px`;
+        }
+
+        function initCropEvents() {
+            const box = document.getElementById('crop-box');
+            
+            box.addEventListener('touchstart', (e) => {
+                if (!isCroppingActive) return;
+                const handle = e.target.getAttribute('data-handle');
+                activeHandle = handle || 'move';
+                
+                const touch = e.touches[0];
+                box.dataset.startX = touch.clientX;
+                box.dataset.startY = touch.clientY;
+                box.dataset.boxTop = cropBoxData.top;
+                box.dataset.boxLeft = cropBoxData.left;
+                box.dataset.boxWidth = cropBoxData.width;
+                box.dataset.boxHeight = cropBoxData.height;
+                e.stopPropagation();
+            }, { passive: true });
+
+            window.addEventListener('touchmove', (e) => {
+                if (!isCroppingActive || !activeHandle) return;
+                
+                const touch = e.touches[0];
+                const dx = touch.clientX - parseFloat(box.dataset.startX);
+                const dy = touch.clientY - parseFloat(box.dataset.startY);
+                
+                const sTop = parseFloat(box.dataset.boxTop);
+                const sLeft = parseFloat(box.dataset.boxLeft);
+                const sWidth = parseFloat(box.dataset.boxWidth);
+                const sHeight = parseFloat(box.dataset.boxHeight);
+                
+                if (activeHandle === 'move') {
+                    cropBoxData.top = sTop + dy;
+                    cropBoxData.left = sLeft + dx;
+                } else if (activeHandle === 'br') {
+                    cropBoxData.width = Math.max(50, sWidth + dx);
+                    cropBoxData.height = Math.max(50, sHeight + dy);
+                } else if (activeHandle === 'bl') {
+                    cropBoxData.left = sLeft + dx;
+                    cropBoxData.width = Math.max(50, sWidth - dx);
+                    cropBoxData.height = Math.max(50, sHeight + dy);
+                } else if (activeHandle === 'tr') {
+                    cropBoxData.top = sTop + dy;
+                    cropBoxData.width = Math.max(50, sWidth + dx);
+                    cropBoxData.height = Math.max(50, sHeight - dy);
+                } else if (activeHandle === 'tl') {
+                    cropBoxData.top = sTop + dy;
+                    cropBoxData.left = sLeft + dx;
+                    cropBoxData.width = Math.max(50, sWidth - dx);
+                    cropBoxData.height = Math.max(50, sHeight - dy);
+                }
+                applyCropBoxStyle();
+            }, { passive: false });
+
+            window.addEventListener('touchend', () => {
+                activeHandle = null;
+            });
+        }
+
+        function saveCroppedImage() {
+            const img = document.getElementById('modal-img');
+            const wrapper = document.getElementById('crop-wrapper');
+            
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            
+            const naturalImg = new Image();
+            naturalImg.src = img.src;
+            naturalImg.onload = () => {
+                // 表示コンテナと実寸の比率
+                const scaleX = naturalImg.naturalWidth / wrapper.clientWidth;
+                const scaleY = naturalImg.naturalHeight / wrapper.clientHeight;
+                
+                canvas.width = cropBoxData.width * scaleX;
+                canvas.height = cropBoxData.height * scaleY;
+                
+                ctx.drawImage(
+                    naturalImg,
+                    cropBoxData.left * scaleX,
+                    cropBoxData.top * scaleY,
+                    cropBoxData.width * scaleX,
+                    cropBoxData.height * scaleY,
+                    0, 0, canvas.width, canvas.height
+                );
+                
+                const croppedDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+                
+                // DBの画像を更新
+                const tx = db.transaction('photos', 'readwrite');
+                const store = tx.objectStore('photos');
+                store.get(currentViewingPhotoId).onsuccess = (e) => {
+                    const item = e.target.result;
+                    item.src = croppedDataUrl;
+                    store.put(item).onsuccess = () => {
+                        img.src = croppedDataUrl;
+                        loadPhotos();
+                        endCropping();
+                        closeDetailPanel();
+                    };
+                };
+            };
+        }
+
+        function endCropping() {
+            isCroppingActive = false;
+            document.getElementById('crop-box').classList.add('hidden');
+            document.getElementById('info-edit-btn').classList.remove('hidden');
+            document.getElementById('info-save-crop-btn').classList.add('hidden');
+        }
+
+        function assignToAlbumPrompt() {
+            if (customAlbums.length === 0) {
+                alert(currentLang === 'ja' ? '手動作成されたアルバムがありません。まず思い出画面からアルバムを作成してください。' : 'No albums available.');
+                return;
+            }
+            const target = prompt(`追加先のアルバム名を入力してください:\n[利用可能: ${customAlbums.join(', ')}]`);
+            if (!target || !customAlbums.includes(target.trim())) {
+                alert(currentLang === 'ja' ? '正しいアルバム名ではありません。' : 'Invalid album name.');
+                return;
+            }
+            
+            const tx = db.transaction('photos', 'readwrite');
+            const store = tx.objectStore('photos');
+            store.get(currentViewingPhotoId).onsuccess = (e) => {
+                const item = e.target.result;
+                item.folder = target.trim();
+                store.put(item).onsuccess = () => {
+                    alert(currentLang === 'ja' ? 'アルバムに分類しました！' : 'Assigned successfully.');
+                    document.getElementById('info-album').innerText = item.folder;
+                    loadPhotos();
+                };
+            };
+        }
+
+        function deleteCurrentMedia() {
+            if(confirm(currentLang === 'ja' ? 'この思い出を完全に削除しますか？' : 'Delete this memory?')) {
+                const tx = db.transaction('photos', 'readwrite');
+                tx.objectStore('photos').delete(currentViewingPhotoId).onsuccess = () => {
+                    closeDetailModal();
+                    loadPhotos();
+                };
+            }
+        }
+
+        // --- 🗺️ 横画面（Landscape）用メニュー制御ロジック ---
+        function openLandscapeMenu() {
+            document.getElementById('landscape-menu-popup').classList.remove('hidden');
+        }
+
+        function closeLandscapeMenu() {
+            document.getElementById('landscape-menu-popup').classList.add('hidden');
+        }
+
+        function selectLandscapeMenu(viewName) {
+            closeLandscapeMenu();
+            trySwitchView(viewName);
+        }
+
+        function trySwitchView(viewName) {
+            const passcode = localStorage.getItem('memories_passcode');
+            if (passcode && !isPasscodeUnlockedSession && viewName !== 'camera') {
+                pendingViewName = viewName;
+                document.getElementById('passcode-screen').classList.remove('hidden');
+                return;
+            }
+            switchView(viewName);
+        }
+
+        function switchView(viewName) {
+            const views = ['camera', 'album', 'map', 'stats', 'settings'];
+            views.forEach(v => {
+                const el = document.getElementById(`view-${v}`);
+                if(el) el.classList.add('hidden');
+                const navBtn = document.getElementById(`nav-${v}`);
+                if(navBtn) navBtn.classList.remove('nav-active');
+            });
+            
+            document.getElementById(`view-${viewName}`).classList.remove('hidden');
+            const targetNav = document.getElementById(`nav-${viewName}`);
+            if(targetNav) targetNav.classList.add('nav-active');
+            
+            if (viewName === 'map') {
+                setTimeout(() => initMap(), 200);
+            }
+            if (viewName === 'album') {
+                renderAlbumView();
+            }
+        }
+
+        function checkPasscodeAuto(el) {
+            if (el.value.length === 4) verifyPasscode();
+        }
+
+        function verifyPasscode() {
+            const input = document.getElementById('passcode-input').value;
+            const saved = localStorage.getItem('memories_passcode');
+            if (input === saved) {
+                isPasscodeUnlockedSession = true;
+                document.getElementById('passcode-screen').classList.add('hidden');
+                document.getElementById('passcode-input').value = "";
+                if (pendingViewName) {
+                    switchView(pendingViewName);
+                    pendingViewName = null;
+                }
+            } else {
+                alert(currentLang === 'ja' ? 'パスコードが違います' : 'Incorrect passcode');
+                document.getElementById('passcode-input').value = "";
+            }
+        }
+
+        function cancelPasscode() {
+            document.getElementById('passcode-screen').classList.add('hidden');
+            document.getElementById('passcode-input').value = "";
+            pendingViewName = null;
+        }
+
+        function setupPasscode() {
+            const current = localStorage.getItem('memories_passcode');
+            if (current) {
+                if (confirm(currentLang === 'ja' ? 'パスコードロックを解除（オフ）にしますか？' : 'Disable passcode lock?')) {
+                    localStorage.removeItem('memories_passcode');
+                    isPasscodeUnlockedSession = false;
+                    updatePasscodeUI();
+                    return;
+                }
+            }
+            const newCode = prompt(currentLang === 'ja' ? '新しい4桁の数字パスコードを入力してください:' : 'Enter new 4-digit numeric passcode:');
+            if (newCode && newCode.length === 4 && !isNaN(newCode)) {
+                localStorage.setItem('memories_passcode', newCode);
+                isPasscodeUnlockedSession = true;
+                updatePasscodeUI();
+                alert(currentLang === 'ja' ? 'パスコードロックを有効にしました' : 'Passcode locked enabled');
+            } else if (newCode) {
+                alert(currentLang === 'ja' ? '4桁の数字で入力してください。' : 'Must be 4 digits.');
+            }
+        }
+
+        function updatePasscodeUI() {
+            const hasPasscode = localStorage.getItem('memories_passcode');
+            document.getElementById('passcode-status-text').innerText = hasPasscode 
+                ? (currentLang === 'ja' ? 'オン' : 'ON') 
+                : (currentLang === 'ja' ? 'オフ' : 'OFF');
+        }
+
+        function toggleShutterSound(checked) {
+            isShutterSoundOn = checked;
+        }
+
+        function toggleFilter() {
+            isFilterOn = !isFilterOn;
+            const video = document.getElementById('video-preview');
+            const indicator = document.getElementById('filter-status-indicator');
+            if (isFilterOn) {
+                video.classList.add('filter-active');
+                indicator.className = "w-2 h-2 bg-green-500 rounded-full mt-0.5 shadow-[0_0_5px_#22c55e]";
+            } else {
+                video.classList.remove('filter-active');
+                indicator.className = "w-2 h-2 bg-gray-600 rounded-full mt-0.5";
+            }
+        }
+
+        function toggleDualMode() {
+            isDualMode = !isDualMode;
+            const sub = document.getElementById('dual-preview');
+            const btnTxt = document.getElementById('dual-btn-text');
+            if (isDualMode) {
+                sub.classList.remove('hidden');
+                btnTxt.classList.add('text-pink-500');
+            } else {
+                sub.classList.add('hidden');
+                btnTxt.classList.remove('text-pink-500');
+            }
+        }
+
+        function setCaptureMode(mode) {
+            currentMode = mode;
+            const photoBtn = document.getElementById('mode-photo');
+            const videoBtn = document.getElementById('mode-video');
+            if (mode === 'photo') {
+                photoBtn.className = "text-white border-b-2 border-yellow-500 pb-0.5";
+                videoBtn.className = "text-gray-400 pb-0.5";
+            } else {
+                videoBtn.className = "text-white border-b-2 border-yellow-500 pb-0.5";
+                photoBtn.className = "text-gray-400 pb-0.5";
+            }
+        }
+
+        function updateStats() {
+            const pCount = allMediaItems.filter(i => i.type === 'photo').length;
+            const vCount = allMediaItems.filter(i => i.type === 'video').length;
+            document.getElementById('stat-count').innerText = `${pCount}枚`;
+            document.getElementById('stat-video-count').innerText = `${vCount}本`;
+        }
+
+        function initMap() {
+            if (mapInstance) return;
+            mapInstance = L.map('map').setView([35.6895, 139.6917], 11);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(mapInstance);
+            updateMapMarkers();
+        }
+
+        function updateMapMarkers() {
+            if (!mapInstance) return;
+            mapMarkers.forEach(m => mapInstance.removeLayer(m));
+            mapMarkers = [];
+
+            if (allMediaItems.length > 0) {
+                // 固定のモック座標
+                const marker = L.marker([35.6895, 139.6917]).addTo(mapInstance)
+                    .bindPopup(currentLang === 'ja' ? '思い出の撮影地' : 'Memory spot');
+                mapMarkers.push(marker);
+            }
+        }
+    </script>
+</body>
+</html>
